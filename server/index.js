@@ -25,7 +25,7 @@ class Player extends Schema {
   constructor() {
     super();
     this.x = 0; this.y = 0; this.z = 19; this.rot = Math.PI;
-    this.color = COLORS[0]; this.name = "Bean";
+    this.color = COLORS[0]; this.name = "Bean"; this.score = 0;
     // server-only simulation state (not synced)
     this.vx = 0; this.vy = 0; this.vz = 0;
     this.input = { x:0, z:0, jump:false, sprint:false };
@@ -33,13 +33,21 @@ class Player extends Schema {
 }
 defineTypes(Player, {
   x:"number", y:"number", z:"number", rot:"number",
-  color:"number", name:"string",
+  color:"number", name:"string", score:"number",
 });
 
 class BeanState extends Schema {
-  constructor() { super(); this.players = new MapSchema(); }
+  constructor() {
+    super();
+    this.players = new MapSchema();
+    // Golden Bean spot (server-decided; Week 2 the Hider will choose it)
+    this.goldenX = 0; this.goldenY = 1.15; this.goldenZ = 0;
+  }
 }
-defineTypes(BeanState, { players: { map: Player } });
+defineTypes(BeanState, {
+  players: { map: Player },
+  goldenX:"number", goldenY:"number", goldenZ:"number",
+});
 
 function collide(p) {
   const H = MAP_SIZE/2 - .9;
@@ -74,6 +82,7 @@ class BeanRoom extends Room {
         jump: !!msg.jump, sprint: !!msg.sprint,
       };
     });
+    this.collectCooldown = 0;
     this.setSimulationInterval(dtMs => this.update(dtMs/1000), 1000/30);
     console.log(`[room ${this.roomId}] created`);
   }
@@ -95,7 +104,15 @@ class BeanRoom extends Room {
     this.state.players.delete(client.sessionId);
   }
 
+  hideGolden() {
+    const n = NOOKS[Math.floor(Math.random() * NOOKS.length)];
+    this.state.goldenX = n.x;
+    this.state.goldenY = .55;
+    this.state.goldenZ = n.z + n.d/2 + 1.1;   // tucked in front of a nook
+  }
+
   update(dt) {
+    this.collectCooldown = Math.max(0, this.collectCooldown - dt);
     for (const p of this.state.players.values()) {
       const speed = SPEED * (p.input.sprint ? 1.45 : 1);
       const damp = 1 - Math.exp(-12*dt);
@@ -107,6 +124,15 @@ class BeanRoom extends Room {
       if (p.y <= 0) { p.y = 0; p.vy = 0; }
       collide(p);
       if (Math.hypot(p.vx,p.vz) > .4) p.rot = Math.atan2(p.vx,p.vz);
+      // Golden Bean collect (server decides, everyone sees the same bean)
+      if (this.collectCooldown <= 0 &&
+          Math.hypot(p.x-this.state.goldenX, p.z-this.state.goldenZ) < 1.25) {
+        p.score++;
+        this.collectCooldown = 1;
+        console.log(`[room ${this.roomId}] ${p.name} found the Golden Bean (score ${p.score})`);
+        this.broadcast("found", { name: p.name, score: p.score });
+        this.hideGolden();
+      }
     }
   }
 }

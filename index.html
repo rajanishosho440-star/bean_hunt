@@ -298,9 +298,12 @@ function startGame(m){
   beep(660,.1); setTimeout(()=>beep(880,.14), 110);
   if (mode === 'mp'){
     dummies.forEach(d => d.visible = false);
-    $('pulse').style.display = 'none';
     $('roomInfo').style.display = 'block';
-    banner('ROOM ' + room.roomId);
+    banner('ROOM ' + room.roomId + ' — FIND THE GOLDEN BEAN!');
+    room.onMessage('found', (m)=>{
+      banner(m.name + ' FOUND THE GOLDEN BEAN! 🎉');
+      beep(784,.12); setTimeout(()=>beep(988,.12),120);
+    });
   } else {
     banner('FIND THE GOLDEN BEAN!');
   }
@@ -554,6 +557,15 @@ function tick(){
     banner(score === 1 ? 'FOUND IT! 🎉' : `FOUND IT! ×${score} 🎉`);
     beep(784,.12); setTimeout(()=>beep(988,.12),120); setTimeout(()=>beep(1319,.2),240);
     hideGolden(false);
+  }
+
+  // multiplayer: golden bean spot comes from the server
+  if (mode === 'mp' && room && room.state.goldenX !== undefined){
+    goldenHome.set(room.state.goldenX, room.state.goldenY, room.state.goldenZ);
+    golden.position.x = goldenHome.x; golden.position.z = goldenHome.z;
+    pedestal.visible = goldenHome.y > 1;
+    const me = room.state.players.get(room.sessionId);
+    if (me) $('score').textContent = me.score;
   }
 
   // multiplayer: send input, sync remote beans
