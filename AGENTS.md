@@ -1,0 +1,62 @@
+# Bean Hunt — instructions for coding agents (OpenCode etc.)
+
+## What this is
+Online party deduction game. 5 bouncy beans in a carnival; 1 secret Hider
+hides the Golden Bean in 1 of ~14 nooks during 25s lights-out; 4 Seekers
+search 2 min with warm/cold pulses and accuse the Hider. Signature mechanic
+**Puppet Pop**: once per round the Hider can grab a Seeker (3s channel behind
+them), control their bean 4–5s while their screen is dizzy/dark, drag them
+to 1 of 3 trap spots; touch from another Seeker breaks the grab; victim is
+trapped 15s, rescuable, then popped but still votes as a ghost. Plus once
+per round a Fake Gold lure (fake warm pulse to one Seeker).
+Full 1-page plan: `bean-hunt-revised-1-page-plan.pdf` (ask the owner).
+
+## Stack decision (do not relitigate without owner approval)
+Three.js client + Colyseus (Node) authoritative server. NOT Godot for the
+prototype: browser playtest link beats install friction; Godot only later
+for Steam/desktop if the prototype proves fun.
+
+## Current state — Day 1 graybox + Day 3 multiplayer rooms (local-tested)
+- `index.html` — whole client: movement (WASD/arrows, Space jump with coyote
+  time + buffer, Shift sprint), drag camera, touch joystick + JUMP button,
+  44m carnival, 14 numbered nooks, 3 trap spots, start gate, wandering dummy
+  beans, Golden Bean find/re-hide loop, warm/cold pulse meter + ring, score/timer.
+- `vendor/three.module.min.js` — Three.js 0.160 bundled locally; index.html
+  tries it first, then CDN fallbacks (deployed single-file build uses CDN).
+- `server/index.js` — Colyseus authoritative room server (5 max, room codes,
+  server-simulated movement/jump/collision). `server/test-two-clients.js`
+  passes: create, join by code, sync, jump, leave. Client menu has
+  Create Room / Join by code / Play Solo; remote beans interpolated with
+  name tags. Public link runs solo until server is hosted (free Node host,
+  then `?server=wss://host`).
+- Live: https://bean-hunt.vercel.app (Vercel project `bean-hunt`, public).
+- Run local: `python3 -m http.server 8000` in this folder → localhost:8000.
+  Opening index.html as a file:// can block ES modules — always serve http.
+
+## Architecture rules
+1. **Server decides everything that matters**: roles, bean nook, pulses,
+   grab/trap/rescue/pop, vote, win/lose. Client only renders + sends input.
+   Never trust the client; never send the Hider's identity or bean spot to
+   Seeker clients.
+2. `MAP` / `NOOKS` / `TRAPS` constants in index.html become shared config
+   imported by both client and server — one source of truth.
+3. One mechanic at a time. Core round (Week 2) before Puppet Pop (Week 3).
+   No cosmetics/shop/matchmaking/bots/decoys until playtest verdict.
+4. Keep rounds 2 min, rooms 3–5 players by join code, no accounts.
+5. Verify in a real browser before claiming done: page loads public, PLAY
+   starts, bean moves/jumps, pulse changes. "Syntax OK" is not done.
+
+## Next tasks in order
+- Day 2: tune movement feel from owner playtest (speed/jump/squash/camera).
+- Day 3: Colyseus server skeleton — room by code; write client↔server
+  message list in README first; 2 browsers see each other move.
+- Day 4–5: interpolation smoothing, names/colours, join/leave/disconnect.
+- Day 6–7: deploy server, test with a friend on a real network.
+- Week 2: roles, lights-out hide, find, timer, win/lose, accusation vote.
+- Week 3: Puppet Pop + Fake Gold + rescue + reveal replay; A/B playtest.
+- Week 4: sound, clip polish, public link, post clips.
+
+## Balance targets
+Hider win rate 40–60% in playtests. Puppet Pop once/round, grab channel 3s,
+control 4–5s, trap rescue window 15s. Tune numbers, don't add features,
+when balance is off.

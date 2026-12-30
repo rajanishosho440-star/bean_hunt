@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Bean Hunt — Day 1 Graybox</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#17142b;font-family:system-ui,sans-serif;
+            -webkit-user-select:none;user-select:none;touch-action:none}
+  canvas{display:block}
+  #hud{position:fixed;inset:0;pointer-events:none;color:#fff;z-index:5}
+  .card{background:rgba(20,16,45,.74);padding:10px 14px;border-radius:12px}
+  #title{position:absolute;top:14px;left:16px}
+  #title b{font-size:20px;letter-spacing:.04em}
+  #title span{display:block;font-size:12px;opacity:.85;margin-top:2px}
+  #stats{position:absolute;top:14px;right:16px;text-align:right;font-size:14px;line-height:1.6}
+  #stats b{color:#ffd94d;font-size:18px}
+  #help{position:absolute;left:16px;bottom:14px;font-size:13px;line-height:1.55}
+  kbd{background:#fff;color:#17142b;border-radius:4px;padding:0 5px;font-weight:700}
+  #pulse{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);
+         width:min(340px,70vw);text-align:center}
+  #pulseLabel{font-weight:800;letter-spacing:.12em;font-size:15px;margin-bottom:6px}
+  #pulseBarWrap{height:12px;background:rgba(255,255,255,.18);border-radius:99px;overflow:hidden}
+  #pulseBar{height:100%;width:10%;background:#5ec8d8;border-radius:99px;transition:width .15s,background .15s}
+  #banner{position:absolute;left:50%;top:22%;transform:translate(-50%,-50%) scale(.9);
+          font-size:clamp(28px,6vw,52px);font-weight:900;color:#ffd94d;text-align:center;
+          text-shadow:0 4px 24px rgba(0,0,0,.55);opacity:0;transition:opacity .2s,transform .2s}
+  #banner.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
+  #overlay{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;
+           background:rgba(15,12,35,.72);color:#fff;text-align:center;cursor:pointer}
+  #overlay .box{max-width:520px;padding:28px}
+  #overlay h1{margin:0 0 8px;font-size:44px;letter-spacing:.03em}
+  #overlay h1 span{color:#ffd94d}
+  #overlay p{opacity:.92;line-height:1.6;font-size:16px}
+  #playBtn{display:inline-block;margin-top:14px;background:#ffd94d;color:#17142b;font-weight:900;
+           font-size:19px;padding:13px 34px;border-radius:99px}
+  #err{color:#ff8fa0;font-weight:700}
+  .menuRow{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px}
+  .menuRow input{font-size:16px;padding:11px 14px;border-radius:99px;border:2px solid rgba(255,255,255,.35);
+                 background:rgba(255,255,255,.1);color:#fff;text-align:center;outline:none;width:170px}
+  .menuRow input::placeholder{color:rgba(255,255,255,.55)}
+  .menuBtn{background:#ffd94d;color:#17142b;font-weight:900;font-size:16px;padding:12px 22px;
+           border-radius:99px;border:none;cursor:pointer}
+  .menuBtn.secondary{background:rgba(255,255,255,.16);color:#fff}
+  .menuBtn:disabled{opacity:.5;cursor:wait}
+  #mpStatus{min-height:22px;font-size:14px;color:#ffe9a8}
+  #roomInfo{position:absolute;top:14px;left:50%;transform:translateX(-50%);font-weight:800;
+            letter-spacing:.06em;display:none}
+  #joy{position:fixed;left:22px;bottom:86px;width:118px;height:118px;border-radius:50%;
+       background:rgba(255,255,255,.10);border:2px solid rgba(255,255,255,.35);z-index:6;display:none}
+  #knob{position:absolute;left:50%;top:50%;width:52px;height:52px;border-radius:50%;
+        background:rgba(255,255,255,.75);transform:translate(-50%,-50%)}
+  #jumpBtn{position:fixed;right:24px;bottom:96px;width:84px;height:84px;border-radius:50%;z-index:6;
+           background:rgba(255,217,77,.9);color:#17142b;font-weight:900;font-size:16px;
+           display:none;align-items:center;justify-content:center}
+  @media (pointer:coarse){ #joy{display:block} #jumpBtn{display:flex} #help{display:none} }
+</style>
+</head>
+<body>
+
+<div id="overlay">
+  <div class="box">
+    <h1>BEAN <span>HUNT</span></h1>
+    <p>Day 1 graybox. Run around the carnival, follow the <b>warm / cold pulse</b>,
+       and find the <b>Golden Bean</b>. It re-hides in a new nook every time you find it.</p>
+    <p>WASD / arrows to move · Space to jump · drag for camera<br>
+       On phone: left stick + JUMP button</p>
+    <div class="menuRow">
+      <input id="nameInput" maxlength="16" placeholder="Your bean name" autocomplete="off">
+    </div>
+    <div class="menuRow">
+      <button class="menuBtn" id="createBtn">👑 Create Room</button>
+      <input id="codeInput" maxlength="12" placeholder="Room code" autocomplete="off">
+      <button class="menuBtn" id="joinBtn">Join</button>
+    </div>
+    <div class="menuRow">
+      <button class="menuBtn secondary" id="soloBtn">▶ Play Solo Demo</button>
+    </div>
+    <p id="mpStatus"></p>
+    <p id="err"></p>
+  </div>
+</div>
+
+<div id="hud">
+  <div id="title" class="card"><b>BEAN HUNT</b><span>Day 1 — movement, map, pulse test</span></div>
+  <div id="stats" class="card">Golden Beans found <b id="score">0</b><br>Time <b id="time">0:00</b></div>
+  <div id="help" class="card"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows move · <kbd>Space</kbd> jump · <kbd>Shift</kbd> sprint<br>Drag mouse = camera · Wheel = zoom</div>
+  <div id="pulse" class="card">
+    <div id="pulseLabel">PULSE</div>
+    <div id="pulseBarWrap"><div id="pulseBar"></div></div>
+  </div>
+  <div id="roomInfo" class="card"></div>
+  <div id="banner"></div>
+</div>
+<div id="joy"><div id="knob"></div></div>
+<div id="jumpBtn">JUMP</div>
+
+<script>
+  // If the game module fails to boot, say so instead of a silent black screen.
+  window.__beanBooted = false;
+  setTimeout(function(){
+    if (!window.__beanBooted) {
+      document.getElementById('err').textContent =
+        'Game failed to load. Serve this folder over http (python3 -m http.server) or use the deployed link — opening the file directly can block modules.';
+    }
+  }, 12000);
+</script>
+
+<script type="module">
+// Load Three.js: bundled local copy first (works offline / in repo),
+// CDN fallbacks for the deployed single-file version.
+let THREE;
+for (const src of [
+  './vendor/three.module.min.js',
+  'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js',
+  'https://unpkg.com/three@0.160.0/build/three.module.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js',
+]) {
+  try { THREE = await import(src); break; } catch (e) { /* try next source */ }
+}
+if (!THREE) throw new Error('Three.js failed to load from local copy and all CDNs');
+
+// ---------- shared config (server imports the same numbers later) ----------
+const MAP = { size: 44 };
+const NOOKS = [
+  [-16,-16],[-8,-17],[2,-16],[11,-17],[17,-11],[16,-2],[17,8],
+  [11,16],[2,17],[-8,16],[-16,11],[-17,1],[-11,-8],[9,6],
+].map(([x,z],i)=>({ id:i+1, x, z, w:2.6, d:2.6, h:2.2 }));
+const TRAPS = [
+  { id:'canning', x:-14, z: 14 },
+  { id:'crusher', x: 14, z:-14 },
+  { id:'popcorn', x: 14, z: 14 },
+];
+const START = { x:0, z:19 };
+
+// ---------- renderer / scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x2a2350);
+scene.fog = new THREE.Fog(0x2a2350, 55, 110);
+const camera = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, .1, 200);
+
+scene.add(new THREE.HemisphereLight(0xfff2d8, 0x40356e, 1.15));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(18, 30, 12);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = sun.shadow.camera.bottom = -32;
+sun.shadow.camera.right = sun.shadow.camera.top = 32;
+scene.add(sun);
+
+const mat = (c, r=.85) => new THREE.MeshStandardMaterial({ color:c, roughness:r });
+
+// ground checker
+{
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const g = cv.getContext('2d');
+  for (let y=0;y<8;y++) for (let x=0;x<8;x++){
+    g.fillStyle = (x+y)%2 ? '#e8dff5' : '#cdbcf0';
+    g.fillRect(x*32, y*32, 32, 32);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(6,6);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(MAP.size, MAP.size),
+    new THREE.MeshStandardMaterial({ map:tex, roughness:.95 }));
+  ground.rotation.x = -Math.PI/2; ground.receiveShadow = true; scene.add(ground);
+}
+// perimeter
+{
+  const H = MAP.size/2;
+  [[0,-H,MAP.size,1],[0,H,MAP.size,1],[-H,0,1,MAP.size],[H,0,1,MAP.size]].forEach(([x,z,w,d])=>{
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w,2.4,d), mat(0x5b3df0));
+    m.position.set(x,1.2,z); m.castShadow = m.receiveShadow = true; scene.add(m);
+  });
+}
+// start gate
+{
+  [-2.2,2.2].forEach(x=>{
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(.22,.22,3.6), mat(0xe8a812,.5));
+    post.position.set(x,1.8,START.z+1.6); post.castShadow = true; scene.add(post);
+  });
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(5,.5,.4), mat(0xe8a812,.5));
+  bar.position.set(0,3.6,START.z+1.6); bar.castShadow = true; scene.add(bar);
+}
+function label(text, color='#fff'){
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const g = cv.getContext('2d');
+  g.font = 'bold 64px system-ui'; g.textAlign='center'; g.textBaseline='middle';
+  g.lineWidth = 10; g.strokeStyle = 'rgba(20,16,45,.85)';
+  g.strokeText(text,64,68); g.fillStyle = color; g.fillText(text,64,68);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map:new THREE.CanvasTexture(cv), transparent:true }));
+  sp.scale.set(1.4,1.4,1); return sp;
+}
+// nooks
+const nookColors = [0x8f7bff,0xff8fb3,0x5ec8d8,0xffb35c];
+NOOKS.forEach((n,i)=>{
+  const box = new THREE.Mesh(new THREE.BoxGeometry(n.w,n.h,n.d), mat(nookColors[i%4]));
+  box.position.set(n.x,n.h/2,n.z); box.castShadow = box.receiveShadow = true; scene.add(box);
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(2.1,1.3,4), mat(0xffffff));
+  roof.position.set(n.x,n.h+.65,n.z); roof.rotation.y = Math.PI/4; roof.castShadow = true; scene.add(roof);
+  const sp = label(String(n.id)); sp.position.set(n.x,n.h+1.9,n.z); scene.add(sp);
+});
+// traps
+TRAPS.forEach(t=>{
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.7,.14,10,40), mat(0xff5d73,.4));
+  ring.rotation.x = Math.PI/2; ring.position.set(t.x,.12,t.z); scene.add(ring);
+  const machine = new THREE.Mesh(new THREE.CylinderGeometry(1,1.2,2.4,18), mat(0xd93a4e,.55));
+  machine.position.set(t.x,1.2,t.z); machine.castShadow = true; scene.add(machine);
+  const sp = label('!','#ff8fa0'); sp.position.set(t.x,3.4,t.z); scene.add(sp);
+});
+
+// ---------- beans ----------
+function makeBean(color){
+  const grp = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(.45,.7,6,16), mat(color,.6));
+  body.position.y = .8; body.castShadow = true; grp.add(body);
+  [-.16,.16].forEach(x=>{
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(.075,12,12), mat(0x17142b,.35));
+    eye.position.set(x,1.12,.4); grp.add(eye);
+  });
+  grp.userData.body = body;
+  return grp;
+}
+const player = makeBean(0x2fd4c4);
+player.position.set(START.x,0,START.z); scene.add(player);
+
+const dummies = [0xff8fb3,0xffb35c,0x8f7bff,0x7ee08a].map((c,i)=>{
+  const b = makeBean(c);
+  b.position.set([-4.8,-2.4,2.4,4.8][i],0,START.z);
+  b.userData.target = new THREE.Vector3(b.position.x,0,START.z-6);
+  b.userData.wait = i*1.3;
+  scene.add(b); return b;
+});
+
+// Golden Bean + pedestal (pedestal only for the first, centre spawn)
+const golden = makeBean(0xffc21c);
+golden.scale.setScalar(.75); scene.add(golden);
+const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(.8,1,1.1,20), mat(0xffffff));
+pedestal.position.y = .55; pedestal.castShadow = pedestal.receiveShadow = true; scene.add(pedestal);
+let goldenHome = new THREE.Vector3(0,1.15,0);
+golden.position.copy(goldenHome);
+
+// pulse ring around player
+const pulseRing = new THREE.Mesh(
+  new THREE.RingGeometry(.9,1.05,40),
+  new THREE.MeshBasicMaterial({ color:0x5ec8d8, transparent:true, opacity:.8, side:THREE.DoubleSide }));
+pulseRing.rotation.x = -Math.PI/2; pulseRing.position.y = .06; scene.add(pulseRing);
+
+// ---------- audio (tiny beeps, after Play tap) ----------
+let audio = null;
+function beep(freq, dur=.12, type='sine', gain=.15){
+  if (!audio) return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(gain, audio.currentTime);
+  g.gain.exponentialRampToValueAtTime(.001, audio.currentTime+dur);
+  o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime+dur);
+}
+
+// ---------- game state / HUD ----------
+let playing = false, score = 0, elapsed = 0;
+let mode = 'solo';               // 'solo' | 'mp'
+let room = null;                 // Colyseus room when multiplayer
+const remoteBeans = new Map();   // sessionId -> { grp, target:Vector3, rot }
+let lastWish = { x:0, z:0 }, lastJump = false, lastSprint = false, inputTimer = 0;
+const $ = id => document.getElementById(id);
+function banner(text){
+  const b = $('banner'); b.textContent = text; b.classList.add('show');
+  setTimeout(()=>b.classList.remove('show'), 1600);
+}
+function hideGolden(first=false){
+  if (first){ goldenHome.set(0,1.15,0); pedestal.visible = true; }
+  else {
+    const n = NOOKS[Math.floor(Math.random()*NOOKS.length)];
+    goldenHome.set(n.x, .55, n.z + n.d/2 + 1.1);   // tucked in front of a random nook
+    pedestal.visible = false;
+  }
+  golden.position.copy(goldenHome);
+}
+hideGolden(true);
+
+function startGame(m){
+  mode = m;
+  $('overlay').style.display = 'none';
+  playing = true;
+  try { audio = new (window.AudioContext||window.webkitAudioContext)(); } catch(e){}
+  beep(660,.1); setTimeout(()=>beep(880,.14), 110);
+  if (mode === 'mp'){
+    dummies.forEach(d => d.visible = false);
+    $('pulse').style.display = 'none';
+    $('roomInfo').style.display = 'block';
+    banner('ROOM ' + room.roomId);
+  } else {
+    banner('FIND THE GOLDEN BEAN!');
+  }
+}
+$('soloBtn').addEventListener('click', ()=>startGame('solo'));
+
+// Multiplayer server address: ?server=wss://host wins; localhost during dev;
+// on the public demo there is no hosted server yet, so solo is the fallback.
+const SERVER_URL = new URLSearchParams(location.search).get('server')
+  || (['localhost','127.0.0.1'].includes(location.hostname) ? 'ws://localhost:2567' : '');
+
+async function loadColyseus(){
+  if (window.Colyseus) return window.Colyseus;
+  for (const src of ['./vendor/colyseus.js',
+                     'https://cdn.jsdelivr.net/npm/@colyseus/sdk@0.18.11/dist/colyseus.js']) {
+    try {
+      await new Promise((res, rej)=>{
+        const el = document.createElement('script');
+        el.src = src; el.onload = res; el.onerror = rej;
+        document.head.appendChild(el);
+      });
+      if (window.Colyseus) return window.Colyseus;
+    } catch(e) { /* try next source */ }
+  }
+  throw new Error('multiplayer library failed to load');
+}
+
+async function connectRoom(create){
+  const status = $('mpStatus');
+  const name = $('nameInput').value.trim() || 'Bean';
+  const code = $('codeInput').value.trim();
+  if (!create && !code){ status.textContent = 'Enter the room code your friend sent you.'; return; }
+  if (!SERVER_URL){
+    status.textContent = 'Multiplayer server is not hosted yet — solo demo works now. ' +
+      'Run the server locally (server/ folder) or open with ?server=wss://your-server';
+    return;
+  }
+  $('createBtn').disabled = $('joinBtn').disabled = true;
+  status.textContent = (create ? 'Creating room…' : 'Joining room…') + ' (free server may take ~1 min to wake first time)';
+  try {
+    const Colyseus = await loadColyseus();
+    const client = new Colyseus.Client(SERVER_URL);
+    room = create ? await client.create('bean_hunt', { name })
+                  : await client.joinById(code, { name });
+    room.onLeave(()=>{
+      if (mode === 'mp') banner('DISCONNECTED');
+      room = null;
+    });
+    status.textContent = '';
+    startGame('mp');
+  } catch(e) {
+    console.error(e);
+    status.textContent = 'Could not connect. Is the server running at ' + SERVER_URL + ' ?';
+    $('createBtn').disabled = $('joinBtn').disabled = false;
+  }
+}
+$('createBtn').addEventListener('click', ()=>connectRoom(true));
+$('joinBtn').addEventListener('click', ()=>connectRoom(false));
+
+// ---------- input ----------
+const keys = {};
+addEventListener('keydown', e=>{
+  keys[e.code] = true;
+  if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
+});
+addEventListener('keyup', e=>{ keys[e.code] = false; });
+
+let yaw = 0, pitch = .42, dist = 13;
+let camDrag = null, joyVec = { x:0, y:0 }, joyId = null;
+
+renderer.domElement.addEventListener('pointerdown', e=>{
+  camDrag = { id:e.pointerId, x:e.clientX, y:e.clientY };
+});
+addEventListener('pointermove', e=>{
+  if (camDrag && e.pointerId === camDrag.id){
+    yaw   -= (e.clientX-camDrag.x)*.005;
+    pitch  = THREE.MathUtils.clamp(pitch + (e.clientY-camDrag.y)*.004, .12, 1.15);
+    camDrag.x = e.clientX; camDrag.y = e.clientY;
+  }
+  if (joyId === e.pointerId){
+    const r = $('joy').getBoundingClientRect();
+    let dx = e.clientX-(r.left+r.width/2), dy = e.clientY-(r.top+r.height/2);
+    const len = Math.hypot(dx,dy), max = r.width/2;
+    if (len > max){ dx *= max/len; dy *= max/len; }
+    $('knob').style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+    joyVec = { x:dx/max, y:dy/max };
+  }
+});
+addEventListener('pointerup', e=>{
+  if (camDrag && e.pointerId === camDrag.id) camDrag = null;
+  if (joyId === e.pointerId){
+    joyId = null; joyVec = { x:0, y:0 };
+    $('knob').style.transform = 'translate(-50%,-50%)';
+  }
+});
+addEventListener('wheel', e=>{ dist = THREE.MathUtils.clamp(dist + e.deltaY*.02, 7, 22); });
+$('joy').addEventListener('pointerdown', e=>{ joyId = e.pointerId; e.stopPropagation(); });
+let touchJump = false;
+$('jumpBtn').addEventListener('pointerdown', e=>{ touchJump = true; e.stopPropagation(); });
+$('jumpBtn').addEventListener('pointerup',   ()=>{ touchJump = false; });
+
+// ---------- movement ----------
+const vel = new THREE.Vector3();
+let vy = 0, grounded = true, squash = 0, coyote = 0, jumpBuffer = 0;
+const SPEED = 7.2, GRAV = -24, JUMP = 9.2, R = .48;
+
+function collide(p){
+  const H = MAP.size/2 - .9;
+  p.x = THREE.MathUtils.clamp(p.x,-H,H);
+  p.z = THREE.MathUtils.clamp(p.z,-H,H);
+  for (const n of NOOKS){
+    if (p.y > n.h) continue;
+    const dx = p.x - THREE.MathUtils.clamp(p.x, n.x-n.w/2, n.x+n.w/2);
+    const dz = p.z - THREE.MathUtils.clamp(p.z, n.z-n.d/2, n.z+n.d/2);
+    const d2 = dx*dx + dz*dz;
+    if (d2 < R*R && d2 > 1e-6){
+      const d = Math.sqrt(d2); p.x += dx/d*(R-d); p.z += dz/d*(R-d);
+    } else if (d2 <= 1e-6){ p.z = n.z + n.d/2 + R; }
+  }
+}
+
+const PULSE_LEVELS = [
+  [4,  'BURNING!', '#ff5d73', 100],
+  [9,  'HOT',      '#ff8a3c', 78],
+  [16, 'WARM',     '#ffd94d', 55],
+  [26, 'COLD',     '#5ec8d8', 32],
+  [1e9,'FREEZING', '#7aa2ff', 12],
+];
+
+const clock = new THREE.Clock();
+let pulsePhase = 0;
+function tick(){
+  requestAnimationFrame(tick);
+  const dt = Math.min(clock.getDelta(), .05);
+  const t = clock.elapsedTime;
+
+  if (playing){
+    elapsed += dt;
+    const mm = Math.floor(elapsed/60), ss = String(Math.floor(elapsed%60)).padStart(2,'0');
+    $('time').textContent = `${mm}:${ss}`;
+  }
+
+  // input, camera-relative (keyboard + joystick)
+  const fwd = new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));
+  const right = new THREE.Vector3(-fwd.z,0,fwd.x);
+  const wish = new THREE.Vector3();
+  if (keys.KeyW || keys.ArrowUp)    wish.add(fwd);
+  if (keys.KeyS || keys.ArrowDown)  wish.sub(fwd);
+  if (keys.KeyD || keys.ArrowRight) wish.add(right);
+  if (keys.KeyA || keys.ArrowLeft)  wish.sub(right);
+  if (Math.hypot(joyVec.x,joyVec.y) > .15){
+    wish.addScaledVector(fwd, -joyVec.y).addScaledVector(right, joyVec.x);
+  }
+  const sprint = (keys.ShiftLeft || keys.ShiftRight) ? 1.45 : 1;
+  lastWish = { x: wish.x, z: wish.z };
+  lastJump = !!(keys.Space || touchJump);
+  lastSprint = sprint > 1;
+  if (wish.lengthSq() > 1) wish.normalize();
+  wish.multiplyScalar(SPEED*sprint);
+  vel.x = THREE.MathUtils.damp(vel.x, wish.x, 12, dt);
+  vel.z = THREE.MathUtils.damp(vel.z, wish.z, 12, dt);
+
+  // jump with coyote time + input buffer (feels right, cheap)
+  coyote = grounded ? .12 : Math.max(0, coyote-dt);
+  jumpBuffer = (keys.Space || touchJump) ? .12 : Math.max(0, jumpBuffer-dt);
+  if (jumpBuffer > 0 && coyote > 0){
+    vy = JUMP; grounded = false; coyote = 0; jumpBuffer = 0; squash = -.35;
+    beep(420,.08,'sine',.06);
+  }
+  vy += GRAV*dt;
+  player.position.x += vel.x*dt;
+  player.position.z += vel.z*dt;
+  player.position.y += vy*dt;
+  if (player.position.y <= 0){
+    if (!grounded && vy < -4) squash = .45;
+    player.position.y = 0; vy = 0; grounded = true;
+  } else grounded = false;
+  collide(player.position);
+
+  const speed2 = Math.hypot(vel.x,vel.z);
+  if (speed2 > .4) player.rotation.y = Math.atan2(vel.x,vel.z);
+  squash = THREE.MathUtils.damp(squash,0,10,dt);
+  const bob = grounded && speed2 > .4 ? Math.abs(Math.sin(t*11))*.13 : 0;
+  player.userData.body.position.y = .8 + bob;
+  player.userData.body.scale.set(1+squash*.5, 1-squash, 1+squash*.5);
+
+  // dummy beans wander (alive map, scale check)
+  dummies.forEach((b,i)=>{
+    b.userData.wait -= dt;
+    const to = b.userData.target.clone().sub(b.position); to.y = 0;
+    if (to.length() < .6 || b.userData.wait < -6){
+      b.userData.target.set((Math.random()*2-1)*18, 0, (Math.random()*2-1)*18);
+      b.userData.wait = 1 + Math.random()*2;
+    } else if (b.userData.wait <= 0){
+      to.normalize();
+      b.position.addScaledVector(to, dt*2.1);
+      b.rotation.y = Math.atan2(to.x,to.z);
+    }
+    b.userData.body.position.y = .8 + Math.abs(Math.sin(t*6+i*1.7))*.1;
+  });
+
+  // golden bean + pulse
+  golden.rotation.y = t*1.4;
+  golden.position.y = goldenHome.y + Math.sin(t*2.2)*.09;
+  const dGolden = Math.hypot(player.position.x-goldenHome.x, player.position.z-goldenHome.z);
+  const [,labelText,color,pct] = PULSE_LEVELS.find(([max])=>dGolden < max);
+  $('pulseLabel').textContent = 'PULSE · ' + labelText;
+  $('pulseLabel').style.color = color;
+  $('pulseBar').style.width = pct + '%';
+  $('pulseBar').style.background = color;
+  pulsePhase += dt * (1.2 + (100-pct)/28);          // colder = slower ring
+  const ringScale = 1 + (pulsePhase % 1) * 2.6;
+  pulseRing.scale.setScalar(ringScale);
+  pulseRing.material.opacity = .85 * (1 - (pulsePhase % 1));
+  pulseRing.material.color.set(color);
+  pulseRing.position.x = player.position.x;
+  pulseRing.position.z = player.position.z;
+
+  if (playing && mode === 'solo' && dGolden < 1.25){
+    score++; $('score').textContent = score;
+    banner(score === 1 ? 'FOUND IT! 🎉' : `FOUND IT! ×${score} 🎉`);
+    beep(784,.12); setTimeout(()=>beep(988,.12),120); setTimeout(()=>beep(1319,.2),240);
+    hideGolden(false);
+  }
+
+  // multiplayer: send input, sync remote beans
+  if (mode === 'mp' && room){
+    inputTimer -= dt;
+    if (inputTimer <= 0){
+      inputTimer = 1/30;
+      room.send('input', { x:lastWish.x, z:lastWish.z, jump:lastJump, sprint:lastSprint });
+    }
+    const seen = new Set();
+    room.state.players.forEach((p, sessionId)=>{
+      seen.add(sessionId);
+      if (sessionId === room.sessionId){
+        player.userData.body.material.color.setHex(p.color);
+        return;
+      }
+      let rb = remoteBeans.get(sessionId);
+      if (!rb){
+        const grp = makeBean(p.color);
+        const tag = label(p.name.slice(0,10), '#ffffff');
+        tag.scale.set(2.2,2.2,1); tag.position.y = 2.3; grp.add(tag);
+        grp.position.set(p.x,p.y,p.z);
+        scene.add(grp);
+        rb = { grp, target:new THREE.Vector3(p.x,p.y,p.z), rot:p.rot, prevX:p.x, prevZ:p.z };
+        remoteBeans.set(sessionId, rb);
+        banner(p.name + ' JOINED!');
+        beep(990,.12);
+      }
+      rb.target.set(p.x,p.y,p.z); rb.rot = p.rot;
+    });
+    for (const [sessionId, rb] of remoteBeans){
+      if (!seen.has(sessionId)){ scene.remove(rb.grp); remoteBeans.delete(sessionId); continue; }
+      rb.grp.position.lerp(rb.target, 1 - Math.exp(-14*dt));   // smooth interpolation
+      let dr = rb.rot - rb.grp.rotation.y;
+      while (dr > Math.PI) dr -= Math.PI*2;
+      while (dr < -Math.PI) dr += Math.PI*2;
+      rb.grp.rotation.y += dr * (1 - Math.exp(-14*dt));
+      const moved = Math.hypot(rb.grp.position.x-rb.prevX, rb.grp.position.z-rb.prevZ);
+      rb.prevX = rb.grp.position.x; rb.prevZ = rb.grp.position.z;
+      rb.grp.userData.body.position.y = .8 + (moved > .001 ? Math.abs(Math.sin(t*11))*.13 : 0);
+    }
+    $('roomInfo').textContent = 'ROOM ' + room.roomId + ' · ' +
+      room.state.players.size + '/5 beans · share the code!';
+  }
+
+  // camera follow
+  const target = player.position.clone().add(new THREE.Vector3(0,1.4,0));
+  camera.position.set(
+    target.x + Math.sin(yaw)*Math.cos(pitch)*dist,
+    target.y + Math.sin(pitch)*dist,
+    target.z + Math.cos(yaw)*Math.cos(pitch)*dist);
+  camera.lookAt(target);
+
+  renderer.render(scene,camera);
+  if (!window.__beanBooted) window.__beanBooted = true;
+}
+tick();
+
+addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>

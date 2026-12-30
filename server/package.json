@@ -1,0 +1,19 @@
+{
+  "name": "bean-hunt-server",
+  "version": "0.1.0",
+  "description": "Bean Hunt multiplayer room server (Colyseus) \u2014 Hide. Hunt. Betray.",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node test-two-clients.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@colyseus/schema": "^5.0.53",
+    "@colyseus/sdk": "^0.18.11",
+    "colyseus": "^0.18.12"
+  },
+  "type": "module"
+}

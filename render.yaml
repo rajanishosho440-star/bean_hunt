@@ -1,0 +1,15 @@
+# Bean Hunt multiplayer server on Render (free tier)
+# Render dashboard -> New -> Blueprint -> pick this repo.
+# Free tier sleeps after ~15 min idle; first connect wakes it (~1 min).
+services:
+  - type: web
+    name: bean-hunt-server
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
