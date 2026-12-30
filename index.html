@@ -302,9 +302,11 @@ function startGame(m){
 $('soloBtn').addEventListener('click', ()=>startGame('solo'));
 
 // Multiplayer server address: ?server=wss://host wins; localhost during dev;
-// on the public demo there is no hosted server yet, so solo is the fallback.
+// public demo uses the hosted Render server (free tier, ~1 min wake).
 const SERVER_URL = new URLSearchParams(location.search).get('server')
-  || (['localhost','127.0.0.1'].includes(location.hostname) ? 'ws://localhost:2567' : '');
+  || (['localhost','127.0.0.1'].includes(location.hostname)
+      ? 'ws://localhost:2567'
+      : 'wss://bean-hunt-server.onrender.com');
 
 async function loadColyseus(){
   if (window.Colyseus) return window.Colyseus;

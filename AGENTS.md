@@ -27,8 +27,11 @@ for Steam/desktop if the prototype proves fun.
   server-simulated movement/jump/collision). `server/test-two-clients.js`
   passes: create, join by code, sync, jump, leave. Client menu has
   Create Room / Join by code / Play Solo; remote beans interpolated with
-  name tags. Public link runs solo until server is hosted (free Node host,
-  then `?server=wss://host`).
+  name tags. Server LIVE on Render free tier: https://bean-hunt-server.onrender.com
+  (Singapore, sleeps ~15 min idle, ~1 min wake), set as client default;
+  browser-verified room create + movement Dec 30. Repo:
+  https://github.com/rajanishosho440-star/bean_hunt (push updates there;
+  Render auto-deploys server changes, client redeploys to Vercel).
 - Live: https://bean-hunt.vercel.app (Vercel project `bean-hunt`, public).
 - Run local: `python3 -m http.server 8000` in this folder → localhost:8000.
   Opening index.html as a file:// can block ES modules — always serve http.
