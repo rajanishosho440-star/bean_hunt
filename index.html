@@ -134,10 +134,16 @@ const TRAPS = [
 const START = { x:0, z:19 };
 
 // ---------- renderer / scene ----------
-const renderer = new THREE.WebGLRenderer({ antialias:true });
+// Mobile perf (owner playtest Dec 30: lagged on phone): detect mobile and
+// cut the expensive stuff — pixel ratio, antialias, shadow size — plus
+// dynamic resolution below. Desktop keeps full quality.
+const IS_MOBILE = matchMedia('(pointer: coarse)').matches || innerWidth < 820;
+let pixelRatio = Math.min(devicePixelRatio, IS_MOBILE ? 1.5 : 2);
+const renderer = new THREE.WebGLRenderer({ antialias: !IS_MOBILE, powerPreference:'high-performance' });
 renderer.setSize(innerWidth, innerHeight);
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(pixelRatio);
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -149,12 +155,12 @@ scene.add(new THREE.HemisphereLight(0xfff2d8, 0x40356e, 1.15));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 sun.position.set(18, 30, 12);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(IS_MOBILE ? 1024 : 2048, IS_MOBILE ? 1024 : 2048);
 sun.shadow.camera.left = sun.shadow.camera.bottom = -32;
 sun.shadow.camera.right = sun.shadow.camera.top = 32;
 scene.add(sun);
 
-const mat = (c, r=.85) => new THREE.MeshStandardMaterial({ color:c, roughness:r });
+const mat = (c) => new THREE.MeshLambertMaterial({ color:c });
 
 // ground checker
 {
@@ -167,7 +173,7 @@ const mat = (c, r=.85) => new THREE.MeshStandardMaterial({ color:c, roughness:r 
   const tex = new THREE.CanvasTexture(cv);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(6,6);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(MAP.size, MAP.size),
-    new THREE.MeshStandardMaterial({ map:tex, roughness:.95 }));
+    new THREE.MeshLambertMaterial({ map:tex }));
   ground.rotation.x = -Math.PI/2; ground.receiveShadow = true; scene.add(ground);
 }
 // perimeter
@@ -442,10 +448,23 @@ const PULSE_LEVELS = [
 ];
 
 const clock = new THREE.Clock();
-let pulsePhase = 0;
+let pulsePhase = 0, fpsFrames = 0, fpsTime = 0;
 function tick(){
   requestAnimationFrame(tick);
   const dt = Math.min(clock.getDelta(), .05);
+  // dynamic resolution: keep ~50+ fps by scaling render resolution
+  fpsFrames++; fpsTime += dt;
+  if (fpsTime >= 1.5){
+    const fps = fpsFrames / fpsTime; fpsFrames = 0; fpsTime = 0;
+    const maxPR = Math.min(devicePixelRatio, IS_MOBILE ? 1.5 : 2);
+    if (fps < 42 && pixelRatio > 1){
+      pixelRatio = Math.max(1, pixelRatio - .25);
+      renderer.setPixelRatio(pixelRatio);
+    } else if (fps > 57 && pixelRatio < maxPR){
+      pixelRatio = Math.min(maxPR, pixelRatio + .25);
+      renderer.setPixelRatio(pixelRatio);
+    }
+  }
   const t = clock.elapsedTime;
 
   if (playing){

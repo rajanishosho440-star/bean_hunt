@@ -66,7 +66,9 @@ for Steam/desktop if the prototype proves fun.
   on, antialias on, no quality scaling. Fix plan: mobile detect -> DPR cap
   1.25-1.5, shadows off or 512px, antialias off on low-end, dynamic
   resolution (drop DPR if fps < 30), reuse geometries/materials, cap
-  remote-bean update rate. Verify on owner's phone before claiming fixed.
+  remote-bean update rate. Fix applied Dec 30 evening: mobile detect, DPR cap 1.5, antialias off on
+  mobile, 1024 shadows, Lambert materials, dynamic resolution (fps-based
+  DPR 1.0-1.5). Awaiting owner's phone verdict before claiming fixed.
 
 ## Balance targets
 Hider win rate 40–60% in playtests. Puppet Pop once/round, grab channel 3s,
