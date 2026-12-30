@@ -335,21 +335,36 @@ async function connectRoom(create){
     return;
   }
   $('createBtn').disabled = $('joinBtn').disabled = true;
-  status.textContent = (create ? 'Creating room…' : 'Joining room…') + ' (free server may take ~1 min to wake first time)';
-  try {
-    const Colyseus = await loadColyseus();
-    const client = new Colyseus.Client(SERVER_URL);
-    room = create ? await client.create('bean_hunt', { name })
-                  : await client.joinById(code, { name });
+  // Free server sleeps when idle: ping it awake first, then retry the
+  // connection a few times instead of failing on the first slow attempt.
+  const httpUrl = SERVER_URL.replace(/^ws/, 'http');
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 4 && !room; attempt++){
+    status.textContent = attempt === 1
+      ? (create ? 'Creating room…' : 'Joining room…') + ' (free server may take ~1 min to wake first time)'
+      : 'Waking the server… try ' + attempt + '/4, hang on';
+    try {
+      await fetch(httpUrl, { mode:'no-cors' }).catch(()=>{});
+      const Colyseus = await loadColyseus();
+      const client = new Colyseus.Client(SERVER_URL);
+      room = create ? await client.create('bean_hunt', { name })
+                    : await client.joinById(code, { name });
+    } catch(e) {
+      lastErr = e; console.error(e);
+      if (attempt < 4) await new Promise(r=>setTimeout(r, 5000));
+    }
+  }
+  if (room){
     room.onLeave(()=>{
       if (mode === 'mp') banner('DISCONNECTED');
       room = null;
     });
     status.textContent = '';
     startGame('mp');
-  } catch(e) {
-    console.error(e);
-    status.textContent = 'Could not connect. Is the server running at ' + SERVER_URL + ' ?';
+  } else {
+    status.textContent = 'Could not connect after 4 tries (' +
+      (lastErr?.message || 'network error') + '). Check internet and tap again — ' +
+      'also hard-refresh the page (Ctrl+Shift+R) so you have the newest version.';
     $('createBtn').disabled = $('joinBtn').disabled = false;
   }
 }
