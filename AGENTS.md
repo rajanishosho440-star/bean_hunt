@@ -59,6 +59,15 @@ for Steam/desktop if the prototype proves fun.
 - Week 3: Puppet Pop + Fake Gold + rescue + reveal replay; A/B playtest.
 - Week 4: sound, clip polish, public link, post clips.
 
+## Known issues / later-version fixes
+- **Mobile lag** (owner playtest Dec 30: lagged on his phone; deadshot.io
+  runs smooth on same phone, so fixable). Likely causes in index.html:
+  pixelRatio capped at 2 (phones DPR 3 -> rendering 4x pixels), shadowMap
+  on, antialias on, no quality scaling. Fix plan: mobile detect -> DPR cap
+  1.25-1.5, shadows off or 512px, antialias off on low-end, dynamic
+  resolution (drop DPR if fps < 30), reuse geometries/materials, cap
+  remote-bean update rate. Verify on owner's phone before claiming fixed.
+
 ## Balance targets
 Hider win rate 40–60% in playtests. Puppet Pop once/round, grab channel 3s,
 control 4–5s, trap rescue window 15s. Tune numbers, don't add features,
