@@ -83,6 +83,14 @@ class BeanRoom extends Room {
       };
     });
     this.collectCooldown = 0;
+    // Client asks to collect when ITS bean touches the Golden Bean;
+    // server validates with lag tolerance (server pos trails prediction).
+    this.onMessage("collect", (client) => {
+      const p = this.state.players.get(client.sessionId);
+      if (!p || this.collectCooldown > 0) return;
+      const d = Math.hypot(p.x-this.state.goldenX, p.z-this.state.goldenZ);
+      if (d < 4.5) this.collectGolden(p);
+    });
     this.setSimulationInterval(dtMs => this.update(dtMs/1000), 1000/30);
     console.log(`[room ${this.roomId}] created`);
   }
@@ -102,6 +110,14 @@ class BeanRoom extends Room {
     const p = this.state.players.get(client.sessionId);
     console.log(`[room ${this.roomId}] ${p?.name ?? client.sessionId} left`);
     this.state.players.delete(client.sessionId);
+  }
+
+  collectGolden(p) {
+    p.score++;
+    this.collectCooldown = 1;
+    console.log(`[room ${this.roomId}] ${p.name} found the Golden Bean (score ${p.score})`);
+    this.broadcast("found", { name: p.name, score: p.score });
+    this.hideGolden();
   }
 
   hideGolden() {
@@ -126,12 +142,8 @@ class BeanRoom extends Room {
       if (Math.hypot(p.vx,p.vz) > .4) p.rot = Math.atan2(p.vx,p.vz);
       // Golden Bean collect (server decides, everyone sees the same bean)
       if (this.collectCooldown <= 0 &&
-          Math.hypot(p.x-this.state.goldenX, p.z-this.state.goldenZ) < 1.25) {
-        p.score++;
-        this.collectCooldown = 1;
-        console.log(`[room ${this.roomId}] ${p.name} found the Golden Bean (score ${p.score})`);
-        this.broadcast("found", { name: p.name, score: p.score });
-        this.hideGolden();
+          Math.hypot(p.x-this.state.goldenX, p.z-this.state.goldenZ) < 1.6) {
+        this.collectGolden(p);
       }
     }
   }

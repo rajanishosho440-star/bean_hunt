@@ -552,6 +552,11 @@ function tick(){
   pulseRing.position.x = player.position.x;
   pulseRing.position.z = player.position.z;
 
+  if (playing && mode === 'mp' && room && dGolden < 1.4 &&
+      performance.now() - (window._collectAt || 0) > 600){
+    window._collectAt = performance.now();
+    room.send('collect');
+  }
   if (playing && mode === 'solo' && dGolden < 1.25){
     score++; $('score').textContent = score;
     banner(score === 1 ? 'FOUND IT! 🎉' : `FOUND IT! ×${score} 🎉`);
