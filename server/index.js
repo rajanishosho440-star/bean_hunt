@@ -482,6 +482,12 @@ class BeanRoom extends Room {
           if (this.fake && this.fake.targetId === c.sessionId)
             d = Math.hypot(p.x-this.fake.trap.x, p.z-this.fake.trap.z);
           c.send("pulse", { d: Math.round(d * 2) / 2 });
+          // evidence: squeak when a seeker is near the hider
+          if (c.sessionId !== this.hiderId) {
+            const h = this.state.players.get(this.hiderId);
+            if (h && Math.hypot(p.x-h.x, p.z-h.z) < 6 && Math.random() < .5)
+              c.send("squeak", {});
+          }
         }
       }
     }
