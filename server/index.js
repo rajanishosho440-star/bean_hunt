@@ -80,8 +80,11 @@ function collide(p) {
   }
 }
 
+const BOT_NAMES = ["Bot Beanie", "Bot Sprout", "Bot Mochi", "Bot Pinto"];
+
 class BeanRoom extends Room {
-  onCreate() {
+  onCreate(options = {}) {
+    this.wantBots = options.bots !== false;   // fill room with bots by default
     this.maxClients = 5;
     this.setState(new BeanState());
     this.onMessage("input", (client, msg) => {
@@ -134,7 +137,8 @@ class BeanRoom extends Room {
       if (!msg || !this.state.players.has(msg.targetId)) return;
       if (msg.targetId === client.sessionId) return;
       this.votes.set(client.sessionId, msg.targetId);
-      const seekers = [...this.state.players.keys()].filter(id => id !== this.hiderId);
+      const seekers = [...this.state.players.keys()]
+        .filter(id => id !== this.hiderId && !id.startsWith("bot"));
       const tally = {};
       for (const t of this.votes.values()) tally[t] = (tally[t] || 0) + 1;
       const need = Math.floor(seekers.length / 2) + 1;
@@ -194,6 +198,7 @@ class BeanRoom extends Room {
     p.name = String(options.name || `Bean ${slot+1}`).slice(0, 16);
     this.state.players.set(client.sessionId, p);
     if (!this.state.hostId) this.state.hostId = client.sessionId;
+    this.syncBots();
     console.log(`[room ${this.roomId}] ${p.name} joined (${this.state.players.size}/5)`);
   }
 
@@ -204,8 +209,9 @@ class BeanRoom extends Room {
     if (this.state.hostId === client.sessionId)
       this.state.hostId = [...this.state.players.keys()][0] || "";
     if ((this.state.phase === "hide" || this.state.phase === "search") &&
-        (client.sessionId === this.hiderId || this.state.players.size < 2))
+        (client.sessionId === this.hiderId || this.clients.length < 1))
       this.endRound("seekers", "hider-left");
+    this.syncBots();
   }
 
   collectGolden(p, sessionId) {
@@ -282,6 +288,7 @@ class BeanRoom extends Room {
     this.golden = { x:0, y:1.15, z:0 };
     this.state.goldenX = 0; this.state.goldenY = 1.15; this.state.goldenZ = 0;
     this.broadcast("phase", { phase:"lobby" });
+    this.syncBots();
   }
 
   hideGolden() {   // lobby warmup re-hide
@@ -290,6 +297,89 @@ class BeanRoom extends Room {
     this.state.goldenX = this.golden.x;
     this.state.goldenY = this.golden.y;
     this.state.goldenZ = this.golden.z;
+  }
+
+  syncBots() {
+    if (!this.wantBots || this.state.phase !== "lobby") return;
+    const humans = this.clients.length;
+    const want = Math.max(0, 4 - humans);          // fill to 4 beans total
+    const bots = [...this.state.players.keys()].filter(id => id.startsWith("bot"));
+    for (const id of bots.slice(want)) this.state.players.delete(id);
+    for (let i = bots.length; i < want; i++) {
+      const id = "bot" + (i + 1) + "-" + Math.random().toString(36).slice(2, 6);
+      const p = new Player();
+      const slot = this.state.players.size;
+      p.x = SPAWNS[slot % SPAWNS.length].x; p.z = SPAWNS[slot % SPAWNS.length].z;
+      p.color = COLORS[slot % COLORS.length];
+      p.name = BOT_NAMES[i % BOT_NAMES.length];
+      p.botTarget = null; p.botTimer = 0;
+      this.state.players.set(id, p);
+    }
+  }
+
+  botInput(id, p, dt) {
+    const phase = this.state.phase;
+    p.botTimer -= dt;
+    const steer = (tx, tz, sprint = true) => {
+      const dx = tx - p.x, dz = tz - p.z, l = Math.hypot(dx, dz) || 1;
+      p.input = { x: dx / l, z: dz / l, jump: false, sprint };
+      return l;
+    };
+    if (p.trapped || p.ghost) { p.input = { x:0, z:0, jump:false, sprint:false }; return; }
+    if (phase === "lobby") { steer(this.golden.x, this.golden.z, false); return; }
+    if (phase === "hide") {
+      if (id !== this.hiderId) { p.input = { x:0, z:0, jump:false, sprint:false }; return; }
+      if (!p.botTarget) {
+        const n = NOOKS[Math.floor(Math.random() * NOOKS.length)];
+        p.botTarget = { x: n.x, z: n.z + n.d/2 + 1.1, nook: n };
+      }
+      if (steer(p.botTarget.x, p.botTarget.z) < 1.2) this.finishHide(p.botTarget.nook);
+      return;
+    }
+    if (phase === "search") {
+      if (id === this.hiderId) {
+        // bot hider: wander, grab a nearby seeker once, fake gold once
+        if (!this.fakeUsed && Math.random() < dt * .05) {
+          this.fakeUsed = true;
+          const seekers = [...this.state.players.keys()].filter(x => x !== id);
+          const targetId = seekers[Math.floor(Math.random() * seekers.length)];
+          this.fake = { targetId, trap: TRAPS[Math.floor(Math.random() * TRAPS.length)], t: 10 };
+        }
+        let near = null, nd = 2.2;
+        for (const [oid, op] of this.state.players) {
+          if (oid === id || op.trapped || op.ghost) continue;
+          const d = Math.hypot(op.x-p.x, op.z-p.z);
+          if (d < nd) { nd = d; near = oid; }
+        }
+        if (near && !this.grabUsed && !this.grab) {
+          this.grab = { victimId: near, stage: "channel", t: 3 };
+        }
+        if (this.grab && this.grab.stage === "control") {
+          const v = this.state.players.get(this.grab.victimId);
+          let trap = TRAPS[0], td = 1e9;
+          for (const t of TRAPS) { const d = Math.hypot(v.x-t.x, v.z-t.z); if (d < td) { td = d; trap = t; } }
+          steer(trap.x, trap.z);
+          return;
+        }
+      } else {
+        // bot seeker: rescue trapped teammate first
+        if (this.trappedId && this.trappedId !== id) {
+          const v = this.state.players.get(this.trappedId);
+          if (v) { steer(v.x, v.z); return; }
+        }
+        // hunt: pulse-guided — head to nooks, closer pulse = slower, thorough
+        const d = Math.hypot(p.x-this.golden.x, p.z-this.golden.z);
+        if (d < 6) { steer(this.golden.x, this.golden.z, false); return; }
+      }
+      if (!p.botTarget || p.botTimer <= 0) {
+        const n = NOOKS[Math.floor(Math.random() * NOOKS.length)];
+        p.botTarget = { x: n.x + (Math.random()*4-2), z: n.z + n.d/2 + 1.6 };
+        p.botTimer = 6;
+      }
+      if (steer(p.botTarget.x, p.botTarget.z) < 1) p.botTimer = 0;
+      return;
+    }
+    p.input = { x:0, z:0, jump:false, sprint:false };
   }
 
   sendTo(sessionId, type, msg) {
@@ -397,6 +487,7 @@ class BeanRoom extends Room {
     }
     if (phase === "search") this.updatePuppet(dt);
     for (const [id, p] of this.state.players) {
+      if (id.startsWith("bot")) this.botInput(id, p, dt);
       const frozen = (phase === "hide" && id !== this.hiderId) || p.trapped ||
         (this.grab && this.grab.stage === "channel" && id === this.grab.victimId);
       let input = frozen ? { x:0, z:0, jump:false, sprint:false } : p.input;

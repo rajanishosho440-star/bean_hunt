@@ -65,6 +65,11 @@ for Steam/desktop if the prototype proves fun.
   trapped 15s, touch rescue, else POPPED ghost (transparent, still votes,
   cannot collect). FAKE GOLD once: nearest seeker's pulse lures to nearest
   trap 10s. Client hider buttons + dizzy overlay + trapped shake/ghost fade.
+- Bots (Dec 31): rooms auto-fill to 4 beans with server bots (lobby hunt,
+  bot hider hides/grabs/fake-gold, bot seekers pulse-hunt + rescue), so
+  owner can test full rounds solo. Sim test PASS (bot hider hid, bot seeker
+  found, reveal). Live browser Dec 31: LOBBY phase line visible = Render
+  auto-deploy works; START hidden at 1 player pre-bots (expected).
 - Then: polish/sound/reveal, evidence crumbs/squeak,
   polish/sound, playtest with friend, balance numbers. Mobile phone verdict
   + MP collect live verdict still pending owner.
