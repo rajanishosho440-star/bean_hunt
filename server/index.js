@@ -40,13 +40,19 @@ class BeanState extends Schema {
   constructor() {
     super();
     this.players = new MapSchema();
-    // Golden Bean spot (server-decided; Week 2 the Hider will choose it)
+    // Golden Bean spot: synced only in lobby/reveal. During hide/search it
+    // is 999 (secret) — pulse distance is sent privately per player.
     this.goldenX = 0; this.goldenY = 1.15; this.goldenZ = 0;
+    this.phase = "lobby";        // lobby | hide | search | reveal
+    this.phaseTime = 0;          // seconds left in phase
+    this.hostId = "";
+    this.winner = "";            // seekers | hider | 
   }
 }
 defineTypes(BeanState, {
   players: { map: Player },
   goldenX:"number", goldenY:"number", goldenZ:"number",
+  phase:"string", phaseTime:"number", hostId:"string", winner:"string",
 });
 
 function collide(p) {
@@ -83,13 +89,47 @@ class BeanRoom extends Room {
       };
     });
     this.collectCooldown = 0;
+    this.hiderId = null;
+    this.golden = { x:0, y:1.15, z:0 };   // true spot, server-only in round
+    this.votes = new Map();
+    this.pulseTimer = 0;
     // Client asks to collect when ITS bean touches the Golden Bean;
     // server validates with lag tolerance (server pos trails prediction).
     this.onMessage("collect", (client) => {
       const p = this.state.players.get(client.sessionId);
       if (!p || this.collectCooldown > 0) return;
-      const d = Math.hypot(p.x-this.state.goldenX, p.z-this.state.goldenZ);
-      if (d < 4.5) this.collectGolden(p);
+      if (this.state.phase === "search" && client.sessionId === this.hiderId) return;
+      if (this.state.phase !== "lobby" && this.state.phase !== "search") return;
+      const d = Math.hypot(p.x-this.golden.x, p.z-this.golden.z);
+      if (d < 4.5) this.collectGolden(p, client.sessionId);
+    });
+    this.onMessage("start", (client) => {
+      if (client.sessionId !== this.state.hostId) return;
+      if (this.state.phase !== "lobby" || this.state.players.size < 2) return;
+      this.startRound();
+    });
+    this.onMessage("hide", (client) => {
+      if (this.state.phase !== "hide" || client.sessionId !== this.hiderId) return;
+      const p = this.state.players.get(client.sessionId);
+      const n = this.nearestNook(p);
+      if (Math.hypot(p.x-n.x, p.z-n.z) < 4) this.finishHide(n);
+    });
+    this.onMessage("accuse", (client, msg) => {
+      if (this.state.phase !== "search" || client.sessionId === this.hiderId) return;
+      if (!msg || !this.state.players.has(msg.targetId)) return;
+      if (msg.targetId === client.sessionId) return;
+      this.votes.set(client.sessionId, msg.targetId);
+      const seekers = [...this.state.players.keys()].filter(id => id !== this.hiderId);
+      const tally = {};
+      for (const t of this.votes.values()) tally[t] = (tally[t] || 0) + 1;
+      const need = Math.floor(seekers.length / 2) + 1;
+      for (const [target, count] of Object.entries(tally)) {
+        if (count >= need) {
+          return this.endRound(target === this.hiderId ? "seekers" : "hider",
+            target === this.hiderId ? "accused" : "wrong-accuse");
+        }
+      }
+      this.broadcast("votes", { cast: this.votes.size, need });
     });
     this.setSimulationInterval(dtMs => this.update(dtMs/1000), 1000/30);
     console.log(`[room ${this.roomId}] created`);
@@ -103,6 +143,7 @@ class BeanRoom extends Room {
     p.color = COLORS[slot % COLORS.length];
     p.name = String(options.name || `Bean ${slot+1}`).slice(0, 16);
     this.state.players.set(client.sessionId, p);
+    if (!this.state.hostId) this.state.hostId = client.sessionId;
     console.log(`[room ${this.roomId}] ${p.name} joined (${this.state.players.size}/5)`);
   }
 
@@ -110,31 +151,127 @@ class BeanRoom extends Room {
     const p = this.state.players.get(client.sessionId);
     console.log(`[room ${this.roomId}] ${p?.name ?? client.sessionId} left`);
     this.state.players.delete(client.sessionId);
+    if (this.state.hostId === client.sessionId)
+      this.state.hostId = [...this.state.players.keys()][0] || "";
+    if ((this.state.phase === "hide" || this.state.phase === "search") &&
+        (client.sessionId === this.hiderId || this.state.players.size < 2))
+      this.endRound("seekers", "hider-left");
   }
 
-  collectGolden(p) {
+  collectGolden(p, sessionId) {
     p.score++;
     this.collectCooldown = 1;
     console.log(`[room ${this.roomId}] ${p.name} found the Golden Bean (score ${p.score})`);
     this.broadcast("found", { name: p.name, score: p.score });
+    if (this.state.phase === "search") return this.endRound("seekers", "found");
     this.hideGolden();
   }
 
-  hideGolden() {
+  nearestNook(p) {
+    let best = NOOKS[0], bd = 1e9;
+    for (const n of NOOKS) {
+      const d = Math.hypot(p.x-n.x, p.z-n.z);
+      if (d < bd) { bd = d; best = n; }
+    }
+    return best;
+  }
+
+  startRound() {
+    const ids = [...this.state.players.keys()];
+    this.hiderId = ids[Math.floor(Math.random() * ids.length)];
+    this.votes.clear();
+    this.state.winner = "";
+    this.state.phase = "hide";
+    this.state.phaseTime = 25;
+    this.state.goldenX = this.state.goldenZ = 999;   // secret now
+    let slot = 0;
+    for (const [id, p] of this.state.players) {
+      p.x = SPAWNS[slot % SPAWNS.length].x; p.z = SPAWNS[slot % SPAWNS.length].z;
+      p.y = 0; p.vx = p.vz = p.vy = 0; slot++;
+      const c = this.clients.find(c => c.sessionId === id);
+      if (c) c.send("role", { role: id === this.hiderId ? "hider" : "seeker" });
+    }
+    console.log(`[room ${this.roomId}] round start, hider=${this.state.players.get(this.hiderId).name}`);
+    this.broadcast("phase", { phase:"hide" });
+  }
+
+  finishHide(n) {
+    this.golden = { x:n.x, y:.55, z:n.z + n.d/2 + 1.1 };
+    this.state.phase = "search";
+    this.state.phaseTime = 120;
+    let slot = 0;
+    for (const p of this.state.players.values()) {
+      p.x = SPAWNS[slot % SPAWNS.length].x; p.z = SPAWNS[slot % SPAWNS.length].z;
+      p.y = 0; p.vx = p.vz = p.vy = 0; slot++;
+    }
+    console.log(`[room ${this.roomId}] hidden at nook (${n.x},${n.z}), search starts`);
+    this.broadcast("phase", { phase:"search" });
+  }
+
+  endRound(winner, reason) {
+    this.state.phase = "reveal";
+    this.state.phaseTime = 8;
+    this.state.winner = winner;
+    this.state.goldenX = this.golden.x;
+    this.state.goldenY = this.golden.y;
+    this.state.goldenZ = this.golden.z;
+    const hider = this.state.players.get(this.hiderId);
+    console.log(`[room ${this.roomId}] round over: ${winner} (${reason})`);
+    this.broadcast("reveal", { winner, reason, hiderName: hider ? hider.name : "?" });
+  }
+
+  backToLobby() {
+    this.state.phase = "lobby";
+    this.state.phaseTime = 0;
+    this.state.winner = "";
+    this.hiderId = null;
+    this.golden = { x:0, y:1.15, z:0 };
+    this.state.goldenX = 0; this.state.goldenY = 1.15; this.state.goldenZ = 0;
+    this.broadcast("phase", { phase:"lobby" });
+  }
+
+  hideGolden() {   // lobby warmup re-hide
     const n = NOOKS[Math.floor(Math.random() * NOOKS.length)];
-    this.state.goldenX = n.x;
-    this.state.goldenY = .55;
-    this.state.goldenZ = n.z + n.d/2 + 1.1;   // tucked in front of a nook
+    this.golden = { x:n.x, y:.55, z:n.z + n.d/2 + 1.1 };
+    this.state.goldenX = this.golden.x;
+    this.state.goldenY = this.golden.y;
+    this.state.goldenZ = this.golden.z;
   }
 
   update(dt) {
     this.collectCooldown = Math.max(0, this.collectCooldown - dt);
-    for (const p of this.state.players.values()) {
-      const speed = SPEED * (p.input.sprint ? 1.45 : 1);
+    const phase = this.state.phase;
+    if (phase !== "lobby") {
+      this.state.phaseTime = Math.max(0, this.state.phaseTime - dt);
+      if (this.state.phaseTime <= 0) {
+        if (phase === "hide") {
+          const h = this.state.players.get(this.hiderId);
+          this.finishHide(h ? this.nearestNook(h) : NOOKS[0]);
+        } else if (phase === "search") this.endRound("hider", "time");
+        else if (phase === "reveal") this.backToLobby();
+      }
+    }
+    // private pulse during search: distance level only, never the spot
+    if (phase === "search") {
+      this.pulseTimer -= dt;
+      if (this.pulseTimer <= 0) {
+        this.pulseTimer = .5;
+        for (const c of this.clients) {
+          const p = this.state.players.get(c.sessionId);
+          if (!p) continue;
+          const d = Math.hypot(p.x-this.golden.x, p.z-this.golden.z);
+          c.send("pulse", { d: Math.round(d * 2) / 2 });
+        }
+      }
+    }
+    for (const [id, p] of this.state.players) {
+      const frozen = phase === "hide" && id !== this.hiderId;
+      const input = frozen ? { x:0, z:0, jump:false, sprint:false } : p.input;
+      const speed = SPEED * (input.sprint ? 1.45 : 1);
       const damp = 1 - Math.exp(-12*dt);
-      p.vx += (p.input.x*speed - p.vx) * damp;
-      p.vz += (p.input.z*speed - p.vz) * damp;
-      if (p.input.jump && p.y <= 0) p.vy = JUMP;
+      p.vx += (input.x*speed - p.vx) * damp;
+      p.vz += (input.z*speed - p.vz) * damp;
+      if (input.jump && p.y <= 0) p.vy = JUMP;
       p.vy += GRAV*dt;
       p.x += p.vx*dt; p.z += p.vz*dt; p.y += p.vy*dt;
       if (p.y <= 0) { p.y = 0; p.vy = 0; }
@@ -142,8 +279,9 @@ class BeanRoom extends Room {
       if (Math.hypot(p.vx,p.vz) > .4) p.rot = Math.atan2(p.vx,p.vz);
       // Golden Bean collect (server decides, everyone sees the same bean)
       if (this.collectCooldown <= 0 &&
-          Math.hypot(p.x-this.state.goldenX, p.z-this.state.goldenZ) < 1.6) {
-        this.collectGolden(p);
+          (phase === "lobby" || (phase === "search" && id !== this.hiderId)) &&
+          Math.hypot(p.x-this.golden.x, p.z-this.golden.z) < 1.6) {
+        this.collectGolden(p, id);
       }
     }
   }

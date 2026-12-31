@@ -49,6 +49,19 @@ for Steam/desktop if the prototype proves fun.
 5. Verify in a real browser before claiming done: page loads public, PLAY
    starts, bean moves/jumps, pulse changes. "Syntax OK" is not done.
 
+## 1-week sprint (owner Dec 31: complete within a week)
+- Day 1 (Dec 31): CORE ROUND built+sim-tested (server/test-round.cjs PASS):
+  lobby warmup collect, host START (2-5 players), secret Hider (private role
+  msg), 25s lights-out (seekers dark+frozen, hider carries bean, HIDE IT
+  HERE near nook or auto nearest), 120s search (golden secret in state=999,
+  private pulse distance 2/s, seeker collect = seekers win), accuse buttons
+  (majority of seekers; wrong majority = hider wins), timer = hider wins,
+  8s reveal (hider name + spot) -> lobby. Client phase HUD/dark overlay/
+  accuse UI. Live verify pending Render deploy of latest commit.
+- Then: Puppet Pop (grab/dizzy/trap/rescue/ghost vote) + Fake Gold,
+  polish/sound, playtest with friend, balance numbers. Mobile phone verdict
+  + MP collect live verdict still pending owner.
+
 ## Next tasks in order
 - Day 2: tune movement feel from owner playtest (speed/jump/squash/camera).
 - Day 3: Colyseus server skeleton — room by code; write client↔server

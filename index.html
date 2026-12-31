@@ -54,6 +54,17 @@
            background:rgba(255,217,77,.9);color:#17142b;font-weight:900;font-size:16px;
            display:none;align-items:center;justify-content:center}
   @media (pointer:coarse){ #joy{display:block} #jumpBtn{display:flex} #help{display:none} }
+  #phaseInfo{position:absolute;top:58px;left:50%;transform:translateX(-50%);font-weight:900;
+             letter-spacing:.05em;display:none;text-align:center}
+  .actionBtn{position:fixed;left:50%;transform:translateX(-50%);bottom:170px;z-index:7;
+             background:#ffd94d;color:#17142b;font-weight:900;font-size:18px;padding:14px 28px;
+             border-radius:99px;border:none;cursor:pointer;display:none}
+  #dark{position:fixed;inset:0;background:#05030f;z-index:5;display:none;
+        align-items:center;justify-content:center;color:#fff;font-weight:900;
+        font-size:26px;text-align:center;padding:20px}
+  #accuse{position:fixed;right:14px;top:110px;z-index:7;display:none;flex-direction:column;gap:6px}
+  #accuse button{background:rgba(255,93,115,.92);color:#fff;font-weight:800;border:none;
+                 border-radius:99px;padding:9px 16px;cursor:pointer;font-size:14px}
 </style>
 </head>
 <body>
@@ -82,7 +93,7 @@
 </div>
 
 <div id="hud">
-  <div id="title" class="card"><b>BEAN HUNT</b><span>Day 1 — movement, map, pulse test</span></div>
+  <div id="title" class="card"><b>BEAN HUNT</b><span>Hide. Hunt. Betray.</span></div>
   <div id="stats" class="card">Golden Beans found <b id="score">0</b><br>Time <b id="time">0:00</b></div>
   <div id="help" class="card"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows move · <kbd>Space</kbd> jump · <kbd>Shift</kbd> sprint<br>Drag mouse = camera · Wheel = zoom</div>
   <div id="pulse" class="card">
@@ -90,8 +101,13 @@
     <div id="pulseBarWrap"><div id="pulseBar"></div></div>
   </div>
   <div id="roomInfo" class="card"></div>
+  <div id="phaseInfo" class="card"></div>
   <div id="banner"></div>
 </div>
+<button class="actionBtn" id="startBtn">▶ START ROUND</button>
+<button class="actionBtn" id="hideBtn">🫘 HIDE IT HERE</button>
+<div id="accuse"></div>
+<div id="dark"></div>
 <div id="joy"><div id="knob"></div></div>
 <div id="jumpBtn">JUMP</div>
 
@@ -274,6 +290,7 @@ let mode = 'solo';               // 'solo' | 'mp'
 let room = null;                 // Colyseus room when multiplayer
 const remoteBeans = new Map();   // sessionId -> { grp, target:Vector3, rot }
 let lastWish = { x:0, z:0 }, lastJump = false, lastSprint = false, inputTimer = 0;
+let myRole = null, serverPulseD = 99, lastPhase = 'lobby';
 const $ = id => document.getElementById(id);
 function banner(text){
   const b = $('banner'); b.textContent = text; b.classList.add('show');
@@ -303,6 +320,19 @@ function startGame(m){
     room.onMessage('found', (m)=>{
       banner(m.name + ' FOUND THE GOLDEN BEAN! 🎉');
       beep(784,.12); setTimeout(()=>beep(988,.12),120);
+    });
+    room.onMessage('role', (m)=>{
+      myRole = m.role;
+      banner(m.role === 'hider' ? '🕵️ YOU ARE THE HIDER — hide the Golden Bean!'
+                                : '🔍 YOU ARE A SEEKER — lights out…');
+      beep(m.role === 'hider' ? 520 : 760, .18);
+    });
+    room.onMessage('pulse', (m)=>{ serverPulseD = m.d; });
+    room.onMessage('votes', (m)=>banner('🗳️ Votes ' + m.cast + ' — need ' + m.need + ' on one bean'));
+    room.onMessage('reveal', (m)=>{
+      banner((m.winner === 'seekers' ? '🔍 SEEKERS WIN! ' : '🕵️ HIDER WINS! ') +
+             'The Hider was ' + m.hiderName);
+      beep(660,.15); setTimeout(()=>beep(880,.2),160);
     });
   } else {
     banner('FIND THE GOLDEN BEAN!');
@@ -379,6 +409,8 @@ async function connectRoom(create){
 }
 $('createBtn').addEventListener('click', ()=>connectRoom(true));
 $('joinBtn').addEventListener('click', ()=>connectRoom(false));
+$('startBtn').addEventListener('click', ()=>{ if (room) room.send('start'); });
+$('hideBtn').addEventListener('click', ()=>{ if (room) room.send('hide'); });
 
 // ---------- input ----------
 const keys = {};
@@ -538,7 +570,9 @@ function tick(){
   // golden bean + pulse
   golden.rotation.y = t*1.4;
   golden.position.y = goldenHome.y + Math.sin(t*2.2)*.09;
-  const dGolden = Math.hypot(player.position.x-goldenHome.x, player.position.z-goldenHome.z);
+  const dGolden = (mode === 'mp' && room && room.state.phase === 'search')
+    ? serverPulseD
+    : Math.hypot(player.position.x-goldenHome.x, player.position.z-goldenHome.z);
   const [,labelText,color,pct] = PULSE_LEVELS.find(([max])=>dGolden < max);
   $('pulseLabel').textContent = 'PULSE · ' + labelText;
   $('pulseLabel').style.color = color;
@@ -552,7 +586,8 @@ function tick(){
   pulseRing.position.x = player.position.x;
   pulseRing.position.z = player.position.z;
 
-  if (playing && mode === 'mp' && room && dGolden < 1.4 &&
+  if (playing && mode === 'mp' && room && myRole !== 'hider' &&
+      (room.state.phase === 'lobby' || room.state.phase === 'search') && dGolden < 1.4 &&
       performance.now() - (window._collectAt || 0) > 600){
     window._collectAt = performance.now();
     room.send('collect');
@@ -564,12 +599,61 @@ function tick(){
     hideGolden(false);
   }
 
-  // multiplayer: golden bean spot comes from the server
-  if (mode === 'mp' && room && room.state.goldenX !== undefined){
-    goldenHome.set(room.state.goldenX, room.state.goldenY, room.state.goldenZ);
-    golden.position.x = goldenHome.x; golden.position.z = goldenHome.z;
-    pedestal.visible = goldenHome.y > 1;
-    const me = room.state.players.get(room.sessionId);
+  // multiplayer: phase UI + golden visibility (secret during round)
+  if (mode === 'mp' && room){
+    const st = room.state, phase = st.phase || 'lobby';
+    if (phase !== lastPhase){
+      lastPhase = phase;
+      if (phase === 'lobby'){ myRole = null; banner('LOBBY — host can start the next round'); }
+      if (phase === 'search') banner('🔍 SEARCH! Find the Golden Bean — or accuse the Hider');
+    }
+    const secs = Math.ceil(st.phaseTime || 0);
+    $('phaseInfo').style.display = 'block';
+    $('phaseInfo').textContent =
+      phase === 'lobby' ? 'LOBBY · warmup — grab the Golden Bean!' :
+      phase === 'hide' ? (myRole === 'hider' ? '🕵️ HIDE IT! ' + secs + 's — run to a nook, tap HIDE IT HERE'
+                                             : '🌑 LIGHTS OUT… ' + secs + 's') :
+      phase === 'search' ? '🔍 SEARCH ' + Math.floor(secs/60) + ':' + String(secs%60).padStart(2,'0') +
+                           (myRole ? ' · you are the ' + myRole.toUpperCase() : '') :
+      '🎉 ' + (st.winner === 'seekers' ? 'SEEKERS WIN!' : 'HIDER WINS!');
+    $('startBtn').style.display =
+      (phase === 'lobby' && st.hostId === room.sessionId && st.players.size >= 2) ? 'block' : 'none';
+    $('hideBtn').style.display = (phase === 'hide' && myRole === 'hider') ? 'block' : 'none';
+    const dark = $('dark');
+    if (phase === 'hide' && myRole === 'seeker'){
+      dark.style.display = 'flex';
+      dark.textContent = '🌑 LIGHTS OUT…\nSomeone is hiding the Golden Bean. ' + secs + 's';
+    } else dark.style.display = 'none';
+    // accuse buttons (seekers, search phase)
+    const acc = $('accuse');
+    if (phase === 'search' && myRole === 'seeker'){
+      if (acc.dataset.phase !== 'search'){
+        acc.dataset.phase = 'search'; acc.innerHTML = '';
+        st.players.forEach((pp, sid)=>{
+          if (sid === room.sessionId) return;
+          const b = document.createElement('button');
+          b.textContent = '👉 Accuse ' + pp.name;
+          b.onclick = ()=>{ room.send('accuse', { targetId: sid }); banner('🗳️ You accused ' + pp.name); };
+          acc.appendChild(b);
+        });
+      }
+      acc.style.display = 'flex';
+    } else { acc.style.display = 'none'; acc.dataset.phase = ''; }
+    // golden mesh: lobby/reveal = synced spot; hide = hider carries it; search = hidden
+    if (phase === 'lobby' || phase === 'reveal'){
+      golden.visible = true;
+      goldenHome.set(st.goldenX, st.goldenY, st.goldenZ);
+      golden.position.x = goldenHome.x; golden.position.z = goldenHome.z;
+      pedestal.visible = goldenHome.y > 1;
+    } else if (phase === 'hide' && myRole === 'hider'){
+      golden.visible = true;
+      golden.position.x = player.position.x; golden.position.z = player.position.z;
+      goldenHome.set(player.position.x, 1.6, player.position.z);
+      pedestal.visible = false;
+    } else {
+      golden.visible = false; pedestal.visible = false;
+    }
+    const me = st.players.get(room.sessionId);
     if (me) $('score').textContent = me.score;
   }
 
@@ -585,6 +669,9 @@ function tick(){
       seen.add(sessionId);
       if (sessionId === room.sessionId){
         player.userData.body.material.color.setHex(p.color);
+        if (Math.hypot(player.position.x-p.x, player.position.z-p.z) > 7){
+          player.position.set(p.x, p.y, p.z);   // server teleported us (phase reset)
+        }
         return;
       }
       let rb = remoteBeans.get(sessionId);
