@@ -58,7 +58,14 @@ for Steam/desktop if the prototype proves fun.
   (majority of seekers; wrong majority = hider wins), timer = hider wins,
   8s reveal (hider name + spot) -> lobby. Client phase HUD/dark overlay/
   accuse UI. Live verify pending Render deploy of latest commit.
-- Then: Puppet Pop (grab/dizzy/trap/rescue/ghost vote) + Fake Gold,
+- Day 2 (Dec 31): PUPPET POP built+sim-tested (server/test-puppet.cjs PASS):
+  hider once/round GRAB near seeker (<2.4m), 3s channel (escape >3.2m =
+  fail not consumed, touch by other seeker breaks+consumes), 4.5s control
+  (victim dizzy overlay, hider input drives victim), trap spots <1.9m ->
+  trapped 15s, touch rescue, else POPPED ghost (transparent, still votes,
+  cannot collect). FAKE GOLD once: nearest seeker's pulse lures to nearest
+  trap 10s. Client hider buttons + dizzy overlay + trapped shake/ghost fade.
+- Then: polish/sound/reveal, evidence crumbs/squeak,
   polish/sound, playtest with friend, balance numbers. Mobile phone verdict
   + MP collect live verdict still pending owner.
 

@@ -106,6 +106,13 @@
 </div>
 <button class="actionBtn" id="startBtn">▶ START ROUND</button>
 <button class="actionBtn" id="hideBtn">🫘 HIDE IT HERE</button>
+<div id="puppetBtns" style="position:fixed;left:50%;transform:translateX(-50%);bottom:170px;z-index:7;display:none;gap:10px">
+  <button class="actionBtn" id="grabBtn" style="position:static;transform:none;display:block;background:#ff5d73;color:#fff">🧲 GRAB</button>
+  <button class="actionBtn" id="fakeBtn" style="position:static;transform:none;display:block">🎭 FAKE GOLD</button>
+</div>
+<div id="dizzy" style="position:fixed;inset:0;z-index:6;display:none;align-items:center;justify-content:center;
+     background:radial-gradient(circle,transparent 20%,rgba(20,0,40,.92) 75%);color:#fff;
+     font-weight:900;font-size:28px;text-align:center;pointer-events:none">🌀 SOMEONE IS CONTROLLING YOU!</div>
 <div id="accuse"></div>
 <div id="dark"></div>
 <div id="joy"><div id="knob"></div></div>
@@ -329,6 +336,15 @@ function startGame(m){
     });
     room.onMessage('pulse', (m)=>{ serverPulseD = m.d; });
     room.onMessage('votes', (m)=>banner('🗳️ Votes ' + m.cast + ' — need ' + m.need + ' on one bean'));
+    room.onMessage('grabbed', ()=>{ $('dizzy').style.display='flex'; beep(220,.3); });
+    room.onMessage('released', ()=>{ $('dizzy').style.display='none'; banner('You broke free!'); });
+    room.onMessage('controlling', (m)=>banner('🧲 You control ' + m.name + ' — drag them to a red trap!'));
+    room.onMessage('grabFailed', ()=>banner('Grab failed — they escaped! Try again'));
+    room.onMessage('grabBroken', (m)=>{ $('dizzy').style.display='none'; banner('💥 ' + m.name + ' was saved by a touch!'); });
+    room.onMessage('trapped', (m)=>{ $('dizzy').style.display='none';
+      banner('🪤 ' + m.name + ' trapped in the ' + m.trap + '! Touch them to rescue (15s)'); beep(330,.25); });
+    room.onMessage('rescued', (m)=>banner('🛟 ' + m.name + ' rescued!'));
+    room.onMessage('popped', (m)=>banner('💥 ' + m.name + ' POPPED! They vote as a ghost now'));
     room.onMessage('reveal', (m)=>{
       banner((m.winner === 'seekers' ? '🔍 SEEKERS WIN! ' : '🕵️ HIDER WINS! ') +
              'The Hider was ' + m.hiderName);
@@ -411,6 +427,8 @@ $('createBtn').addEventListener('click', ()=>connectRoom(true));
 $('joinBtn').addEventListener('click', ()=>connectRoom(false));
 $('startBtn').addEventListener('click', ()=>{ if (room) room.send('start'); });
 $('hideBtn').addEventListener('click', ()=>{ if (room) room.send('hide'); });
+$('grabBtn').addEventListener('click', ()=>{ if (room) room.send('grab'); banner('🧲 Grabbing… stay close 3s!'); });
+$('fakeBtn').addEventListener('click', ()=>{ if (room){ room.send('fakegold'); $('fakeBtn').style.display='none'; banner('🎭 Fake Gold lure sent…'); } });
 
 // ---------- input ----------
 const keys = {};
@@ -619,6 +637,8 @@ function tick(){
     $('startBtn').style.display =
       (phase === 'lobby' && st.hostId === room.sessionId && st.players.size >= 2) ? 'block' : 'none';
     $('hideBtn').style.display = (phase === 'hide' && myRole === 'hider') ? 'block' : 'none';
+    $('puppetBtns').style.display = (phase === 'search' && myRole === 'hider') ? 'flex' : 'none';
+    if (phase !== 'search') $('dizzy').style.display = 'none';
     const dark = $('dark');
     if (phase === 'hide' && myRole === 'seeker'){
       dark.style.display = 'flex';
@@ -687,6 +707,9 @@ function tick(){
         beep(990,.12);
       }
       rb.target.set(p.x,p.y,p.z); rb.rot = p.rot;
+      rb.grp.userData.body.material.transparent = !!p.ghost;
+      rb.grp.userData.body.material.opacity = p.ghost ? .35 : 1;
+      if (p.trapped) rb.grp.rotation.z = Math.sin(t*18)*.18; else rb.grp.rotation.z = 0;
     });
     for (const [sessionId, rb] of remoteBeans){
       if (!seen.has(sessionId)){ scene.remove(rb.grp); remoteBeans.delete(sessionId); continue; }

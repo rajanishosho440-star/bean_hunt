@@ -20,12 +20,18 @@ const NOOKS = [
 const SPAWNS = [-4.8,-2.4,0,2.4,4.8].map(x => ({ x, z:19 }));
 const COLORS = [0x2fd4c4, 0xff8fb3, 0xffb35c, 0x8f7bff, 0x7ee08a];
 const SPEED = 7.2, GRAV = -24, JUMP = 9.2, R = .48;
+const TRAPS = [
+  { id:'canning', x:-14, z: 14 },
+  { id:'crusher', x: 14, z:-14 },
+  { id:'popcorn', x: 14, z: 14 },
+];
 
 class Player extends Schema {
   constructor() {
     super();
     this.x = 0; this.y = 0; this.z = 19; this.rot = Math.PI;
     this.color = COLORS[0]; this.name = "Bean"; this.score = 0;
+    this.trapped = false; this.ghost = false;
     // server-only simulation state (not synced)
     this.vx = 0; this.vy = 0; this.vz = 0;
     this.input = { x:0, z:0, jump:false, sprint:false };
@@ -34,6 +40,7 @@ class Player extends Schema {
 defineTypes(Player, {
   x:"number", y:"number", z:"number", rot:"number",
   color:"number", name:"string", score:"number",
+  trapped:"boolean", ghost:"boolean",
 });
 
 class BeanState extends Schema {
@@ -93,12 +100,19 @@ class BeanRoom extends Room {
     this.golden = { x:0, y:1.15, z:0 };   // true spot, server-only in round
     this.votes = new Map();
     this.pulseTimer = 0;
+    // Puppet Pop (once per round)
+    this.grab = null;        // { victimId, stage:'channel'|'control', t }
+    this.grabUsed = false;
+    this.fakeUsed = false;
+    this.fake = null;        // { targetId, trap, t }
+    this.trapTimer = 0; this.trappedId = null;
     // Client asks to collect when ITS bean touches the Golden Bean;
     // server validates with lag tolerance (server pos trails prediction).
     this.onMessage("collect", (client) => {
       const p = this.state.players.get(client.sessionId);
       if (!p || this.collectCooldown > 0) return;
       if (this.state.phase === "search" && client.sessionId === this.hiderId) return;
+      if (p.trapped || p.ghost) return;
       if (this.state.phase !== "lobby" && this.state.phase !== "search") return;
       const d = Math.hypot(p.x-this.golden.x, p.z-this.golden.z);
       if (d < 4.5) this.collectGolden(p, client.sessionId);
@@ -116,6 +130,7 @@ class BeanRoom extends Room {
     });
     this.onMessage("accuse", (client, msg) => {
       if (this.state.phase !== "search" || client.sessionId === this.hiderId) return;
+      if (this.state.players.get(client.sessionId)?.trapped) return;
       if (!msg || !this.state.players.has(msg.targetId)) return;
       if (msg.targetId === client.sessionId) return;
       this.votes.set(client.sessionId, msg.targetId);
@@ -130,6 +145,41 @@ class BeanRoom extends Room {
         }
       }
       this.broadcast("votes", { cast: this.votes.size, need });
+    });
+    this.onMessage("grab", (client) => {
+      if (this.state.phase !== "search" || client.sessionId !== this.hiderId) return;
+      if (this.grabUsed || this.grab) return;
+      const h = this.state.players.get(client.sessionId);
+      let best = null, bd = 2.4;
+      for (const [id, p] of this.state.players) {
+        if (id === this.hiderId || p.trapped || p.ghost) continue;
+        const d = Math.hypot(p.x-h.x, p.z-h.z);
+        if (d < bd) { bd = d; best = id; }
+      }
+      if (!best) return;
+      this.grab = { victimId: best, stage: "channel", t: 3 };
+      console.log(`[room ${this.roomId}] grab channel on ${this.state.players.get(best).name}`);
+    });
+    this.onMessage("fakegold", (client) => {
+      if (this.state.phase !== "search" || client.sessionId !== this.hiderId) return;
+      if (this.fakeUsed) return;
+      const h = this.state.players.get(client.sessionId);
+      let best = null, bd = 1e9;
+      for (const [id, p] of this.state.players) {
+        if (id === this.hiderId || p.ghost) continue;
+        const d = Math.hypot(p.x-h.x, p.z-h.z);
+        if (d < bd) { bd = d; best = id; }
+      }
+      if (!best) return;
+      const v = this.state.players.get(best);
+      let trap = TRAPS[0], td = 1e9;
+      for (const t of TRAPS) {
+        const d = Math.hypot(v.x-t.x, v.z-t.z);
+        if (d < td) { td = d; trap = t; }
+      }
+      this.fakeUsed = true;
+      this.fake = { targetId: best, trap, t: 10 };
+      console.log(`[room ${this.roomId}] fake gold lure on ${v.name} -> ${trap.id}`);
     });
     this.setSimulationInterval(dtMs => this.update(dtMs/1000), 1000/30);
     console.log(`[room ${this.roomId}] created`);
@@ -180,6 +230,10 @@ class BeanRoom extends Room {
     const ids = [...this.state.players.keys()];
     this.hiderId = ids[Math.floor(Math.random() * ids.length)];
     this.votes.clear();
+    this.grab = null; this.grabUsed = false;
+    this.fakeUsed = false; this.fake = null;
+    this.trappedId = null; this.trapTimer = 0;
+    for (const p of this.state.players.values()) { p.trapped = false; p.ghost = false; }
     this.state.winner = "";
     this.state.phase = "hide";
     this.state.phaseTime = 25;
@@ -238,6 +292,81 @@ class BeanRoom extends Room {
     this.state.goldenZ = this.golden.z;
   }
 
+  sendTo(sessionId, type, msg) {
+    const c = this.clients.find(c => c.sessionId === sessionId);
+    if (c) c.send(type, msg);
+  }
+
+  updatePuppet(dt) {
+    if (this.fake) { this.fake.t -= dt; if (this.fake.t <= 0) this.fake = null; }
+    // trapped rescue / pop
+    if (this.trappedId) {
+      const v = this.state.players.get(this.trappedId);
+      this.trapTimer -= dt;
+      let rescued = false;
+      if (v) for (const [id, p] of this.state.players) {
+        if (id === this.trappedId || id === this.hiderId || p.ghost) continue;
+        if (Math.hypot(p.x-v.x, p.z-v.z) < 1.7) { rescued = true; break; }
+      }
+      if (rescued && v) {
+        v.trapped = false;
+        this.broadcast("rescued", { name: v.name });
+        console.log(`[room ${this.roomId}] ${v.name} rescued`);
+        this.trappedId = null;
+      } else if (this.trapTimer <= 0 && v) {
+        v.trapped = false; v.ghost = true;
+        this.broadcast("popped", { name: v.name });
+        console.log(`[room ${this.roomId}] ${v.name} POPPED (ghost)`);
+        this.trappedId = null;
+      }
+    }
+    if (!this.grab) return;
+    const h = this.state.players.get(this.hiderId);
+    const v = this.state.players.get(this.grab.victimId);
+    if (!h || !v) { this.grab = null; return; }
+    const dHV = Math.hypot(h.x-v.x, h.z-v.z);
+    // counterplay: another seeker touches victim -> grab breaks
+    for (const [id, p] of this.state.players) {
+      if (id === this.hiderId || id === this.grab.victimId || p.ghost) continue;
+      if (Math.hypot(p.x-v.x, p.z-v.z) < 1.5) {
+        this.grabUsed = true;
+        this.broadcast("grabBroken", { name: v.name });
+        console.log(`[room ${this.roomId}] grab broken by touch`);
+        this.grab = null;
+        return;
+      }
+    }
+    this.grab.t -= dt;
+    if (this.grab.stage === "channel") {
+      if (dHV > 3.2) {   // victim escaped the channel, grab NOT consumed
+        this.sendTo(this.hiderId, "grabFailed", {});
+        this.grab = null;
+        return;
+      }
+      if (this.grab.t <= 0) {
+        this.grab.stage = "control"; this.grab.t = 4.5; this.grabUsed = true;
+        this.sendTo(this.grab.victimId, "grabbed", {});
+        this.sendTo(this.hiderId, "controlling", { name: v.name });
+        console.log(`[room ${this.roomId}] puppet control: ${v.name}`);
+      }
+    } else {  // control
+      for (const trap of TRAPS) {
+        if (Math.hypot(v.x-trap.x, v.z-trap.z) < 1.9) {
+          v.trapped = true; v.x = trap.x; v.z = trap.z;
+          this.trappedId = this.grab.victimId; this.trapTimer = 15;
+          this.broadcast("trapped", { name: v.name, trap: trap.id });
+          console.log(`[room ${this.roomId}] ${v.name} trapped in ${trap.id}`);
+          this.grab = null;
+          return;
+        }
+      }
+      if (this.grab.t <= 0) {
+        this.sendTo(this.grab.victimId, "released", {});
+        this.grab = null;
+      }
+    }
+  }
+
   update(dt) {
     this.collectCooldown = Math.max(0, this.collectCooldown - dt);
     const phase = this.state.phase;
@@ -259,14 +388,22 @@ class BeanRoom extends Room {
         for (const c of this.clients) {
           const p = this.state.players.get(c.sessionId);
           if (!p) continue;
-          const d = Math.hypot(p.x-this.golden.x, p.z-this.golden.z);
+          let d = Math.hypot(p.x-this.golden.x, p.z-this.golden.z);
+          if (this.fake && this.fake.targetId === c.sessionId)
+            d = Math.hypot(p.x-this.fake.trap.x, p.z-this.fake.trap.z);
           c.send("pulse", { d: Math.round(d * 2) / 2 });
         }
       }
     }
+    if (phase === "search") this.updatePuppet(dt);
     for (const [id, p] of this.state.players) {
-      const frozen = phase === "hide" && id !== this.hiderId;
-      const input = frozen ? { x:0, z:0, jump:false, sprint:false } : p.input;
+      const frozen = (phase === "hide" && id !== this.hiderId) || p.trapped ||
+        (this.grab && this.grab.stage === "channel" && id === this.grab.victimId);
+      let input = frozen ? { x:0, z:0, jump:false, sprint:false } : p.input;
+      if (this.grab && this.grab.stage === "control" && id === this.grab.victimId) {
+        const h = this.state.players.get(this.hiderId);
+        if (h) input = h.input;
+      }
       const speed = SPEED * (input.sprint ? 1.45 : 1);
       const damp = 1 - Math.exp(-12*dt);
       p.vx += (input.x*speed - p.vx) * damp;
@@ -279,7 +416,7 @@ class BeanRoom extends Room {
       if (Math.hypot(p.vx,p.vz) > .4) p.rot = Math.atan2(p.vx,p.vz);
       // Golden Bean collect (server decides, everyone sees the same bean)
       if (this.collectCooldown <= 0 &&
-          (phase === "lobby" || (phase === "search" && id !== this.hiderId)) &&
+          (phase === "lobby" || (phase === "search" && id !== this.hiderId && !p.trapped && !p.ghost)) &&
           Math.hypot(p.x-this.golden.x, p.z-this.golden.z) < 1.6) {
         this.collectGolden(p, id);
       }
